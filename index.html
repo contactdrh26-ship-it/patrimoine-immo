@@ -913,6 +913,19 @@ Cordialement,
       <div id="q-preview-content"></div>
     </div>
 
+    <div id="avis-preview-container" style="display:none;margin-top:20px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+        <div style="font-size:13px;font-weight:700;color:var(--bl);">📅 Aperçu de l'avis d'échéance</div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-s btn-sm" onclick="printAvis()">🖨️ Imprimer / PDF</button>
+          <button class="btn btn-s btn-sm" onclick="downloadAvisPDF()">⬇️ Télécharger PDF</button>
+          <button class="btn btn-sm" style="background:#0f7a45;color:#fff;border:none;border-radius:7px;padding:5px 12px;font-size:11px;font-weight:700;cursor:pointer;" onclick="sendAvisEmail()">✉️ Envoyer par email</button>
+          <button class="btn btn-s btn-sm" onclick="document.getElementById('avis-preview-container').style.display='none'">✕ Fermer</button>
+        </div>
+      </div>
+      <div id="avis-preview-content"></div>
+    </div>
+
   </div>
 
 
@@ -1596,6 +1609,12 @@ function setSt(id,st){
   // Auto date
   const dtInp=document.getElementById('dt-'+id);
   if(dtInp&&!dtInp.value&&(st==='enc'||st==='par'))dtInp.value=new Date().toISOString().split('T')[0];
+  // Retard / Impayé = rien reçu pour l'instant → le montant réel passe à 0
+  // (sinon le montant par défaut fausse le calcul des arriérés ; utilisez "Partiel" si une partie a été payée)
+  if(st==='ret'||st==='imp'){
+    const eInp=document.getElementById('e-'+id);
+    if(eInp){ eInp.value=0; const bb=BIENS.find(x=>x.id===id); if(bb) onEChange(id, loyerAttendu(bb,CUR)); }
+  }
   updateLoyerStats();
 }
 
@@ -2604,6 +2623,7 @@ function buildQuittancesPage(){
           <div style="display:flex;gap:5px;justify-content:center;">
             <button onclick="previewQuittance(${b.id})" class="btn btn-s btn-sm" ${isEnc?'':'disabled'} style="${isEnc?'':'opacity:.4;cursor:not-allowed'}">👁️ Voir</button>
             <button onclick="sendSingleQuittance(${b.id})" class="btn btn-sm" style="background:${isEnc?'#0f7a45':'#ccc'};color:#fff;border:none;border-radius:6px;padding:5px 9px;font-size:10px;font-weight:700;cursor:${isEnc?'pointer':'not-allowed'}">✉️</button>
+            <button onclick="previewAvis(${b.id})" class="btn btn-sm" title="Avis d'échéance" style="background:#1a3f7a;color:#fff;border:none;border-radius:6px;padding:5px 9px;font-size:10px;font-weight:700;cursor:pointer;">📅 Avis</button>
           </div>
         </td>
       </tr>`;
@@ -2760,6 +2780,134 @@ function previewQuittance(bienId){
   container.scrollIntoView({behavior:'smooth'});
 }
 
+// ── Avis d'échéance par locataire : aperçu, PDF, envoi ──────────────
+let curAvisBien = null;
+function genAvisDocHTML(b){
+  const BL = getBailleur(b);
+  const moisNom = MN[CUR], annee = ANNEE_APP;
+  const att = loyerAttendu(b,CUR) || b.loy || 0;
+  const chg = Math.min(b.chg||0, att);
+  const tf = b.tf_refac>0 ? b.tf_refac : 0;
+  const ar = arrieresBien(b);
+  const arrTot = ar.reduce((s,a)=>s+a.du,0);
+  const total = att + tf + arrTot;
+  const refNum = `AVI-${annee}-${String(CUR+1).padStart(2,'0')}-${String(b.id).padStart(3,'0')}`;
+  const f = n => n.toLocaleString('fr-FR')+' €';
+  return `
+    <div class="quitance-preview" id="avis-print-${b.id}">
+      <div class="q-header">
+        <div class="q-ref">${refNum}</div>
+        <h2>Avis d'échéance</h2>
+        <div class="q-sub">${moisNom} ${annee} · Émis le ${new Date().toLocaleDateString('fr-FR')}</div>
+      </div>
+      <div class="q-body">
+        <div class="q-parties">
+          <div class="q-party-box">
+            <div class="q-party-label">Bailleur</div>
+            <div class="q-party-name">${BL.nom||'À configurer'}</div>
+            <div class="q-party-addr">${BL.adr||''}<br>${BL.cp||''} ${BL.ville||''}</div>
+          </div>
+          <div class="q-party-box right">
+            <div class="q-party-label">Locataire</div>
+            <div class="q-party-name">${b.l||'Locataire'}</div>
+            <div class="q-party-addr">${b.a}</div>
+          </div>
+        </div>
+        <div class="q-montant-box">
+          <div>
+            <div class="qm-label">Total à régler — ${moisNom} ${annee}</div>
+            <div class="qm-val">${f(total)}</div>
+            <div class="qm-lettres">Payable d'avance, à réception du présent avis</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:10px;color:rgba(255,255,255,.6);font-family:monospace;text-transform:uppercase;margin-bottom:4px;">Statut</div>
+            <div style="background:rgba(255,255,255,.15);border-radius:6px;padding:6px 14px;font-size:13px;font-weight:700;color:#ffd47f;">⏳ À payer</div>
+          </div>
+        </div>
+        <table class="q-details-table">
+          <tr><td>Bailleur</td><td>${BL.nom}${BL.siret?' · SIRET : '+BL.siret:''}</td></tr>
+          <tr><td>Bien loué</td><td>${b.n}</td></tr>
+          <tr><td>Adresse du bien</td><td>${b.a}</td></tr>
+          <tr><td>Loyer hors charges${att!==b.loy?' (prorata)':''}</td><td>${f(Math.max(0,att-chg))}</td></tr>
+          <tr><td>Charges</td><td>${f(chg)}</td></tr>
+          ${tf>0?`<tr><td style="color:#8a5a00;font-weight:700;">Taxe foncière (refacturation annuelle)</td><td style="color:#8a5a00;">${f(tf)}</td></tr>`:''}
+          ${ar.map(a=>`<tr><td style="color:#a03030;font-weight:700;">Rappel — loyer ${MN[a.m]} ${annee} (reste dû)</td><td style="color:#a03030;">${f(a.du)}</td></tr>`).join('')}
+          <tr><td style="font-weight:800;">TOTAL À RÉGLER</td><td style="font-weight:800;color:#003F87;">${f(total)}</td></tr>
+          <tr><td>Période</td><td>Du 1er au 30/31 ${moisNom} ${annee}</td></tr>
+          <tr><td>Mode de règlement</td><td>Virement bancaire</td></tr>
+        </table>
+        <div class="q-legal">
+          Règlement par virement, à réception du présent avis. Le présent avis d'échéance ne constitue pas
+          une quittance : celle-ci vous sera adressée après encaissement du loyer.
+          ${arrTot>0?`<br><b>⚠️ Votre compte présente un arriéré de ${f(arrTot)}</b> au titre des loyers des mois précédents, détaillé ci-dessus. Nous vous remercions de régulariser cette somme sans délai. Si votre règlement a été effectué récemment, veuillez ne pas tenir compte de ce rappel.`:''}
+        </div>
+        <div class="q-signature">
+          <div class="q-sig-left">
+            <div style="font-size:11px;color:var(--mu);">Fait le ${new Date().toLocaleDateString('fr-FR')}</div>
+            <div style="font-size:11px;color:var(--mu);margin-top:4px;">${BL.ville||''}</div>
+          </div>
+          <div class="q-sig-right">
+            <div class="qs-name">${BL.nom||'Bailleur'}</div>
+            <div class="qs-qual">Propriétaire / Bailleur</div>
+            ${BL.tel?`<div style="font-size:11px;color:var(--mu);margin-top:3px;">${BL.tel}</div>`:''}
+            ${genTamponHTML(BL)}
+          </div>
+        </div>
+      </div>
+      <div class="q-footer">
+        <div class="qf-txt">Réf. ${refNum} · ${BL.nom||'Bailleur'} · ${BL.email||''}</div>
+        <div class="qf-txt">Document généré automatiquement · Patrimoine Immobilier ${annee}</div>
+      </div>
+    </div>`;
+}
+
+function previewAvis(bienId){
+  const b = BIENS.find(x=>x.id===bienId);
+  if(!b) return;
+  curAvisBien = b;
+  const qc = document.getElementById('q-preview-container'); if(qc) qc.style.display='none';
+  const container = document.getElementById('avis-preview-container');
+  const content   = document.getElementById('avis-preview-content');
+  content.innerHTML = genAvisDocHTML(b);
+  container.style.display = 'block';
+  container.scrollIntoView({behavior:'smooth'});
+}
+
+function printAvis(){
+  if(!curAvisBien){toast('⚠️ Aucun avis à imprimer');return;}
+  _openPrintWindow(genAvisDocHTML(curAvisBien));
+}
+
+function downloadAvisPDF(){
+  if(!curAvisBien){toast('⚠️ Aucun avis');return;}
+  const b=curAvisBien;
+  const el=document.getElementById('avis-print-'+b.id);
+  if(!el){toast('⚠️ Ouvrez l\'aperçu (📅 Avis) d\'abord');return;}
+  toast('📄 Génération du PDF...');
+  const opt={margin:0,filename:`Avis_echeance_${(b.l||b.n).replace(/[^a-zA-Z0-9]/g,'_')}_${MN[CUR]}_${ANNEE_APP}.pdf`,image:{type:'jpeg',quality:0.98},html2canvas:{scale:2,useCORS:true,backgroundColor:'#ffffff'},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'}};
+  html2pdf().set(opt).from(el).save().catch(e=>{toast('❌ Erreur PDF');console.log('Erreur html2pdf:',e);});
+}
+
+async function sendAvisEmail(){
+  if(!curAvisBien){toast('⚠️ Aucun avis sélectionné');return;}
+  const b=curAvisBien;
+  const email=LOCATAIRE_EMAILS[b.id];
+  if(!email){toast('⚠️ Pas d\'email enregistré pour '+(b.l||b.n));return;}
+  if(!confirm('Envoyer l\'avis d\'échéance de '+MN[CUR]+' '+ANNEE_APP+' à '+(b.l||b.n)+' ('+email+') ?'))return;
+  toast('📧 Envoi en cours...');
+  const BL=getBailleur(b);
+  const doc=genAvisDocHTML(b);
+  const fileName=`Avis_echeance_${(b.l||b.n).replace(/[^a-zA-Z0-9]/g,'_')}_${MN[CUR]}_${ANNEE_APP}.pdf`;
+  let pdf=null;
+  try{ pdf=await genPDFBase64(doc,fileName); }catch(e){ console.log('PDF avis:',e); }
+  const mail='<div style="font-family:Arial,sans-serif;font-size:13px;color:#1c2b4a;line-height:1.7;">Bonjour '+(b.l||'')+',<br><br>Veuillez trouver ci-joint votre avis d\'échéance pour le mois de <b>'+MN[CUR]+' '+ANNEE_APP+'</b>, concernant le logement situé <b>'+(b.a||'')+'</b>.<br>Règlement par virement, à réception du présent avis.<br><br>Cordialement,<br><b>'+(BL.nom||'Le Bailleur')+'</b></div>';
+  let r={ok:false};
+  if(pdf){ r=await envoyerAvecPDF(email,'Avis d\'échéance — '+MN[CUR]+' '+ANNEE_APP, mail+'<br><div style="font-family:Arial,sans-serif;font-size:12px;color:#555;">📎 Votre avis d\'échéance est joint à cet email au format PDF.</div>', BL.nom, pdf, fileName); }
+  if(!r.ok){ r=await envoyerViaEmailJS(email,'Avis d\'échéance — '+MN[CUR]+' '+ANNEE_APP, mail+'<br><hr><br>'+doc, BL.nom); }
+  if(r.ok) toast('✅ Avis d\'échéance envoyé à '+email+(pdf?' (PDF joint)':''));
+  else toast('❌ Erreur envoi : '+(r.error||'vérifiez la configuration'));
+}
+
 function selAllQuittances(){
   document.querySelectorAll('.q-check:not([disabled])').forEach(c=>c.checked=true);
 }
@@ -2774,7 +2922,9 @@ function genAllSelected(){
 // ── Impression / PDF ──────────────────────────────────────────────────
 function printQuittance(){
   if(!curPreviewBien){toast('⚠️ Aucune quittance à imprimer');return;}
-  const html = genQuittanceHTML(curPreviewBien);
+  _openPrintWindow(genQuittanceHTML(curPreviewBien));
+}
+function _openPrintWindow(html){
   const w = window.open('','_blank');
   w.document.write(`<!DOCTYPE html><html><head>
     <meta charset="UTF-8">
