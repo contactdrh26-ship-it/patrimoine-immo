@@ -1023,6 +1023,8 @@ Cordialement,
       <div class="fg"><label>🔑 Date d'entrée du locataire</label><input id="nb-din" type="date"></div>
       <div class="fg"><label>🏁 Date de sortie (fin de bail)</label><input id="nb-dout" type="date"></div>
       <div class="fg"><label>🏛️ TF à refacturer (€) — locaux commerciaux</label><input id="nb-tfr" type="number" placeholder="0"></div>
+      <div class="fg"><label>📈 Date de dernière révision du loyer</label><input id="nb-revd" type="date"><div style="font-size:10px;color:var(--mu);margin-top:3px;">Vide = date d'entrée du locataire</div></div>
+      <div class="fg"><label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input id="nb-revoff" type="checkbox" style="width:15px;height:15px;"> Loyer NON révisable (pas de clause au bail)</label></div>
       <div class="fg"><label>Crédit mensuel (€)</label><input id="nb-crd" type="number" placeholder="0"></div>
       <div class="fg"><label>Charges mensuelles (€)</label><input id="nb-chg" type="number" placeholder="0"></div>
     </div>
@@ -1193,7 +1195,7 @@ chargerBiens();
 async function saveBiens(){
   refreshPrev();
   let { error } = await sb.from('biens').upsert(
-    BIENS.map(b=>({id:b.id, n:b.n, a:b.a, e:b.e, t:b.t||'', l:b.l, loy:b.loy, crd:b.crd, chg:b.chg, din:b.din||null, dout:b.dout||null, tf_refac:b.tf_refac||null, tf_doc:b.tf_doc||null, note_loc:b.note_loc||null}))
+    BIENS.map(b=>({id:b.id, n:b.n, a:b.a, e:b.e, t:b.t||'', l:b.l, loy:b.loy, crd:b.crd, chg:b.chg, din:b.din||null, dout:b.dout||null, tf_refac:b.tf_refac||null, tf_doc:b.tf_doc||null, note_loc:b.note_loc||null, rev_date:b.rev_date||null, rev_off:b.rev_off||false}))
   );
   if(error && (error.message||'').includes('column')){
     // Colonnes din/dout pas encore créées dans Supabase → sauvegarde sans les dates
@@ -1617,6 +1619,7 @@ function buildLoyersPage(){
           </div>
           ${b.tf_refac>0?`<div style="margin-top:7px;border:1px solid #c9d8f0;border-radius:6px;padding:6px 9px;font-size:11px;background:#eef4ff;color:#1a3f7a;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"><span>🏛️ Taxe foncière à refacturer : +${b.tf_refac.toLocaleString('fr-FR')} € — total attendu ce mois : ${((att||0)+b.tf_refac).toLocaleString('fr-FR')} €</span><button onclick="sendAvisTFNow(${b.id})" style="border:none;border-radius:6px;padding:5px 10px;font-size:10.5px;font-weight:700;font-family:'Sora',sans-serif;background:#1a3f7a;color:#fff;cursor:pointer;white-space:nowrap;">📧 Envoyer l'avis TF maintenant</button></div>`:''}
           ${arrBandHTML(b)}
+          ${revBandHTML(b)}
           <input value="${(b.note_loc||'').replace(/"/g,'&quot;')}" placeholder="🗒 Note sur ce locataire (permanente, tous les mois)..."
             onchange="saveNoteLoc(${b.id},this.value)"
             style="width:100%;margin-top:7px;border:1px solid #e8d9a8;border-radius:6px;padding:6px 9px;font-size:11px;font-family:'Sora',sans-serif;background:#fffbe8;color:#6b5500;outline:none;">`;
@@ -2196,7 +2199,17 @@ function renderHisto(){
   const ST={enc:'<span class="bd bg">✅</span>',par:'<span class="bd bo">⚡</span>',ret:'<span class="bd" style="background:var(--go2);color:var(--go)">🕐</span>',imp:'<span class="bd br">❌</span>',att:'<span class="bd bk">⏳</span>'};
   const tb=document.getElementById('histo-tb');
   if(!rows.length){tb.innerHTML='<tr><td colspan="9" style="text-align:center;padding:20px;color:var(--mu)">Aucune opération</td></tr>';return;}
-  tb.innerHTML=rows.map(h=>h.tp==='l'?`<tr>
+  tb.innerHTML=rows.map(h=>h.tp==='rev'?`<tr>
+    <td>${h.date||'—'}</td>
+    <td style="font-family:'JetBrains Mono',monospace;font-size:11px">${MN[h.m]}${h.annee?' '+h.annee:''}</td>
+    <td><span class="bd" style="background:#effaf1;color:#14632e">📈 Révision</span></td>
+    <td><b>${h.nom}</b><br><small style="color:var(--mu);font-size:10px">${h.ent}</small></td>
+    <td>${h.loc||'—'} · ${h.indice||''}</td>
+    <td>${fmt(h.ancien)}</td>
+    <td class="pos">${fmt(h.nouveau)}</td>
+    <td class="pos">+${fmt(h.nouveau-h.ancien)}</td>
+    <td><span class="bd bg">✅</span></td>
+  </tr>`:h.tp==='l'?`<tr>
     <td>${h.date||'—'}</td>
     <td style="font-family:'JetBrains Mono',monospace;font-size:11px">${MN[h.m]}${h.annee?' '+h.annee:''}</td>
     <td><span class="bd bb">🏠 Loyer</span></td>
@@ -2240,7 +2253,8 @@ function buildBiensTable(){
 
   function openAddBien(){
   _editBienId = null;
-  ['nb-n','nb-a','nb-l','nb-loy','nb-crd','nb-chg','nb-din','nb-dout','nb-tfr'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  ['nb-n','nb-a','nb-l','nb-loy','nb-crd','nb-chg','nb-din','nb-dout','nb-tfr','nb-revd'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  const rvo=document.getElementById('nb-revoff'); if(rvo) rvo.checked=false;
   const titre = document.querySelector('#mo-bien .mo-title');
   if(titre) titre.childNodes[0].textContent = '🏠 Ajouter un Bien ';
   openModal('mo-bien');
@@ -2260,6 +2274,8 @@ function openEditBien(id){
   document.getElementById('nb-din').value = b.din||'';
   document.getElementById('nb-dout').value = b.dout||'';
   document.getElementById('nb-tfr').value = b.tf_refac||'';
+  const _rvd=document.getElementById('nb-revd'); if(_rvd) _rvd.value = b.rev_date||'';
+  const _rvo=document.getElementById('nb-revoff'); if(_rvo) _rvo.checked = !!b.rev_off;
   // Changer le titre et le bouton du modal en mode "modification"
   const titre = document.querySelector('#mo-bien .mo-title');
   if(titre) titre.childNodes[0].textContent = '✏️ Modifier le bien ';
@@ -2283,6 +2299,8 @@ function addBien(){
       b.dout = v('nb-dout')||null;
       const _oldTF = b.tf_refac;
       b.tf_refac = pf('nb-tfr')||null;
+      b.rev_date = v('nb-revd')||null;
+      b.rev_off = document.getElementById('nb-revoff')?.checked || false;
       // TF nouvellement saisie ou modifiée → proposer l'envoi immédiat de l'avis de refacturation
       if(b.tf_refac>0 && b.tf_refac!==_oldTF){ setTimeout(()=>sendAvisTFNow(b.id), 400); }
     }
@@ -2295,7 +2313,7 @@ function addBien(){
     return;
   }
   // Mode ajout (comportement d'origine)
-  BIENS.push({id:BIENS.length+1,n:v('nb-n')||'Nouveau',a:v('nb-a'),e:v('nb-e'),t:v('nb-t'),l:v('nb-l'),loy:pf('nb-loy'),crd:pf('nb-crd'),chg:pf('nb-chg'),din:v('nb-din')||null,dout:v('nb-dout')||null,tf_refac:pf('nb-tfr')||null});
+  BIENS.push({id:BIENS.length+1,n:v('nb-n')||'Nouveau',a:v('nb-a'),e:v('nb-e'),t:v('nb-t'),l:v('nb-l'),loy:pf('nb-loy'),crd:pf('nb-crd'),chg:pf('nb-chg'),din:v('nb-din')||null,dout:v('nb-dout')||null,tf_refac:pf('nb-tfr')||null,rev_date:v('nb-revd')||null,rev_off:document.getElementById('nb-revoff')?.checked||false});
   saveBiens();
   populateBienSelect();closeModal('mo-bien');buildBiensTable();toast('✅ Bien ajouté');
 }
@@ -3071,6 +3089,164 @@ function arrBandHTML(b){
   const tot = ar.reduce((s,a)=>s+a.du,0);
   const det = ar.map(a=>MN[a.m]+' : '+a.du.toLocaleString('fr-FR')+' €').join(' · ');
   return `<div style="margin-top:7px;border:1px solid #efc2c2;border-radius:6px;padding:6px 9px;font-size:11px;background:#fdeeee;color:#7a1f1f;font-weight:600;">💸 Arriérés : ${tot.toLocaleString('fr-FR')} € (${det}) — réclamés automatiquement sur le prochain avis d'échéance</div>`;
+}
+
+// ══════════════════════════════════════════════════════════════════
+//  RÉVISION DE LOYER (IRL habitation / ILC commerciaux) — JAMAIS automatique
+//  Le dashboard propose, VOUS validez. Indices officiels INSEE.
+// ══════════════════════════════════════════════════════════════════
+const INDICES = {
+  // IRL — Indice de référence des loyers (habitation)
+  'IRL-2022-T1':133.93,'IRL-2022-T2':135.84,'IRL-2022-T3':136.27,'IRL-2022-T4':137.26,
+  'IRL-2023-T1':138.61,'IRL-2023-T2':140.59,'IRL-2023-T3':141.03,'IRL-2023-T4':142.06,
+  'IRL-2024-T1':143.46,'IRL-2024-T2':145.17,'IRL-2024-T3':144.51,'IRL-2024-T4':144.64,
+  'IRL-2025-T1':145.47,'IRL-2025-T2':146.68,'IRL-2025-T3':145.77,'IRL-2025-T4':145.78,
+  'IRL-2026-T1':146.60,'IRL-2026-T2':148.37,'IRL-2026-T3':148.06,
+  // ILC — Indice des loyers commerciaux
+  'ILC-2023-T1':128.68,'ILC-2023-T2':131.81,'ILC-2023-T3':133.66,'ILC-2023-T4':132.63,
+  'ILC-2024-T1':134.58,'ILC-2024-T2':136.72,'ILC-2024-T3':137.71,'ILC-2024-T4':135.30,
+  'ILC-2025-T1':135.87,'ILC-2025-T2':136.81,'ILC-2025-T3':137.09,'ILC-2025-T4':134.62,
+  'ILC-2026-T1':135.26,'ILC-2026-T2':137.16,'ILC-2026-T3':138.50
+};
+let REV_SKIP = JSON.parse(localStorage.getItem('immo_rev_skip')||'{}');
+
+function revisionInfo(b){
+  if(b.rev_off) return null;                       // bail sans clause de révision
+  const baseDate = b.rev_date || b.din;
+  if(!baseDate || !b.loy || !b.l) return null;     // pas de date de base ou bien vacant
+  const type = /commercial/i.test(b.t||'') ? 'ILC' : 'IRL';
+  const bd = new Date(baseDate);
+  if(isNaN(bd)) return null;
+  const by = bd.getFullYear(), bt = Math.floor(bd.getMonth()/3)+1;
+  const iBase = INDICES[type+'-'+by+'-T'+bt];
+  if(!iBase) return null;                          // indice de base pas dans la table
+  // Dernier indice publié pour le même trimestre
+  let ny=null, iNew=null;
+  for(let yy=new Date().getFullYear(); yy>by; yy--){
+    const v = INDICES[type+'-'+yy+'-T'+bt];
+    if(v){ ny=yy; iNew=v; break; }
+  }
+  if(!iNew) return null;
+  // Révision due seulement une fois la date anniversaire passée
+  const ann = new Date(bd); ann.setFullYear(by + (ny-by));
+  if(new Date() < ann) return null;
+  if(REV_SKIP['rev-'+b.id+'-'+ny]) return null;    // ignorée cette année par Jacques
+  // La révision porte sur le loyer HORS charges ; les charges restent inchangées
+  const chg = b.chg||0;
+  const hc = Math.max(0, b.loy - chg);
+  const newHC = hc * iNew / iBase;
+  const newLoy = Math.round(newHC + chg);
+  if(newLoy <= b.loy) return null;                 // on ne propose jamais de baisse
+  return {type, bt, by, ny, iBase, iNew, hc, newHC, chg, newLoy, delta:newLoy-b.loy, ann, baseDate};
+}
+
+function revBandHTML(b){
+  const r = revisionInfo(b);
+  if(!r) return '';
+  return `<div style="margin-top:7px;border:1px solid #bfe3c8;border-radius:6px;padding:6px 9px;font-size:11px;background:#effaf1;color:#14632e;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+    <span>📈 Révision possible (${r.type} T${r.bt}) : ${b.loy.toLocaleString('fr-FR')} € → <b>${r.newLoy.toLocaleString('fr-FR')} €</b> (+${r.delta.toLocaleString('fr-FR')} €/mois)</span>
+    <span style="display:flex;gap:6px;">
+      <button onclick="appliquerRevision(${b.id})" style="border:none;border-radius:6px;padding:5px 10px;font-size:10.5px;font-weight:700;font-family:'Sora',sans-serif;background:#0f7a45;color:#fff;cursor:pointer;">✅ Appliquer</button>
+      <button onclick="ignorerRevision(${b.id})" style="border:1px solid #bfe3c8;border-radius:6px;padding:5px 10px;font-size:10.5px;font-weight:700;font-family:'Sora',sans-serif;background:#fff;color:#14632e;cursor:pointer;">✕ Ignorer</button>
+    </span></div>`;
+}
+
+function ignorerRevision(bienId){
+  const b = BIENS.find(x=>x.id===bienId); if(!b) return;
+  const r = revisionInfo(b); if(!r) return;
+  if(!confirm('Ignorer la révision '+r.ny+' de '+(b.l||b.n)+' ? (Elle vous sera reproposée l\'année prochaine)')) return;
+  REV_SKIP['rev-'+b.id+'-'+r.ny] = true;
+  ls('immo_rev_skip', REV_SKIP);
+  toast('✕ Révision ignorée pour '+(b.l||b.n)+' — loyer inchangé');
+  buildLoyersPage();
+}
+
+async function appliquerRevision(bienId){
+  const b = BIENS.find(x=>x.id===bienId); if(!b) return;
+  const r = revisionInfo(b); if(!r){ toast('⚠️ Aucune révision applicable'); return; }
+  const msg = 'RÉVISION DU LOYER — '+(b.l||b.n)+'\n\n'
+    +'Indice '+r.type+' du T'+r.bt+' :\n'
+    +'  • Base ('+r.by+') : '+r.iBase+'\n'
+    +'  • Nouveau ('+r.ny+') : '+r.iNew+'\n\n'
+    +'Loyer hors charges : '+r.hc.toLocaleString('fr-FR')+' € → '+(Math.round(r.newHC*100)/100).toLocaleString('fr-FR')+' €\n'
+    +'Charges (inchangées) : '+r.chg.toLocaleString('fr-FR')+' €\n\n'
+    +'LOYER TOTAL : '+b.loy.toLocaleString('fr-FR')+' € → '+r.newLoy.toLocaleString('fr-FR')+' € (+'+r.delta+' €/mois)\n\n'
+    +'Appliquer ce nouveau loyer ? Le courrier pour le locataire s\'ouvrira ensuite (à envoyer vous-même).';
+  if(!confirm(msg)) return;
+  const courrier = genCourrierRevisionHTML(b, r);
+  const ancienLoy = b.loy;
+  b.loy = r.newLoy;
+  b.rev_date = r.ann.toISOString().split('T')[0];
+  saveBiens();
+  H.push({tp:'rev', bid:b.id, nom:b.n, ent:b.e, loc:b.l, m:new Date().getMonth(), annee:ANNEE_APP, ancien:ancienLoy, nouveau:r.newLoy, indice:r.type+' T'+r.bt+' '+r.iBase+'→'+r.iNew, date:new Date().toLocaleDateString('fr-FR')});
+  ls('immo3_h',H);
+  toast('✅ Loyer de '+(b.l||b.n)+' révisé : '+ancienLoy.toLocaleString('fr-FR')+' € → '+r.newLoy.toLocaleString('fr-FR')+' €');
+  buildLoyersPage();
+  if(document.getElementById('pg-biens')?.classList.contains('on')) buildBiensTable();
+  _openPrintWindow(courrier);  // le courrier s'ouvre : Imprimer ou Enregistrer en PDF, envoi par VOUS
+}
+
+function genCourrierRevisionHTML(b, r){
+  const BL = getBailleur(b);
+  const f = n => (Math.round(n*100)/100).toLocaleString('fr-FR')+' €';
+  const dateAnn = r.ann.toLocaleDateString('fr-FR');
+  const refNum = `REV-${r.ny}-${String(b.id).padStart(3,'0')}`;
+  const nomIndice = r.type==='ILC' ? 'indice des loyers commerciaux (ILC)' : 'indice de référence des loyers (IRL)';
+  return `
+    <div class="quitance-preview" id="rev-print-${b.id}">
+      <div class="q-header">
+        <div class="q-ref">${refNum}</div>
+        <h2>Révision annuelle du loyer</h2>
+        <div class="q-sub">Émis le ${new Date().toLocaleDateString('fr-FR')}</div>
+      </div>
+      <div class="q-body">
+        <div class="q-parties">
+          <div class="q-party-box">
+            <div class="q-party-label">Bailleur</div>
+            <div class="q-party-name">${BL.nom||''}</div>
+            <div class="q-party-addr">${BL.adr||''}<br>${BL.cp||''} ${BL.ville||''}</div>
+          </div>
+          <div class="q-party-box right">
+            <div class="q-party-label">Locataire</div>
+            <div class="q-party-name">${b.l||''}</div>
+            <div class="q-party-addr">${b.a}</div>
+          </div>
+        </div>
+        <p style="font-size:13px;line-height:1.8;margin-bottom:14px;">Bonjour ${b.l||''},</p>
+        <p style="font-size:13px;line-height:1.8;margin-bottom:14px;">
+          Conformément à la clause d'indexation prévue à votre bail, nous procédons à la révision annuelle
+          du loyer du bien situé <b>${b.a}</b>, sur la base de l'${nomIndice}
+          publié par l'INSEE.
+        </p>
+        <table class="q-details-table">
+          <tr><td>Indice de base — T${r.bt} ${r.by}</td><td>${r.iBase}</td></tr>
+          <tr><td>Nouvel indice — T${r.bt} ${r.ny}</td><td>${r.iNew}</td></tr>
+          <tr><td>Loyer hors charges actuel</td><td>${f(r.hc)}</td></tr>
+          <tr><td>Nouveau loyer hors charges (${f(r.hc)} × ${r.iNew} / ${r.iBase})</td><td>${f(r.newHC)}</td></tr>
+          <tr><td>Charges (inchangées)</td><td>${f(r.chg)}</td></tr>
+          <tr><td style="font-weight:800;">NOUVEAU LOYER CHARGES COMPRISES (arrondi)</td><td style="font-weight:800;color:#003F87;">${r.newLoy.toLocaleString('fr-FR')} €</td></tr>
+        </table>
+        <p style="font-size:13px;line-height:1.8;margin-bottom:14px;">
+          Ce nouveau loyer de <b>${r.newLoy.toLocaleString('fr-FR')} € charges comprises</b> est applicable
+          à compter du <b>${dateAnn}</b>. Merci d'ajuster le montant de votre virement en conséquence.
+        </p>
+        <div class="q-signature">
+          <div class="q-sig-left">
+            <div style="font-size:11px;color:var(--mu);">Fait le ${new Date().toLocaleDateString('fr-FR')}</div>
+            <div style="font-size:11px;color:var(--mu);margin-top:4px;">${BL.ville||''}</div>
+          </div>
+          <div class="q-sig-right">
+            <div class="qs-name">${BL.nom||'Bailleur'}</div>
+            <div class="qs-qual">Propriétaire / Bailleur</div>
+            ${genTamponHTML(BL)}
+          </div>
+        </div>
+      </div>
+      <div class="q-footer">
+        <div class="qf-txt">Réf. ${refNum} · ${BL.nom||''}</div>
+        <div class="qf-txt">Indices officiels INSEE · Patrimoine Immobilier</div>
+      </div>
+    </div>`;
 }
 
 // ── Avis de refacturation de taxe foncière — envoi immédiat (sans attendre le 1er du mois) ──
