@@ -320,7 +320,12 @@ input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--bl
 <nav id="sb">
   <div class="sb-logo">
     <h1>Patrimoine<br>Immobilier</h1>
-    <p>GESTION MENSUELLE <span class="yr">2025</span></p>
+    <p style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">GESTION MENSUELLE
+      <span style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,.08);border-radius:6px;padding:2px 6px;">
+        <button onclick="changerAnnee(-1)" title="Année précédente" style="background:none;border:none;color:#9fb5e8;cursor:pointer;font-size:11px;padding:0 2px;">◀</button>
+        <span class="yr" style="font-weight:800;color:#fff;">2026</span>
+        <button onclick="changerAnnee(1)" title="Année suivante" style="background:none;border:none;color:#9fb5e8;cursor:pointer;font-size:11px;padding:0 2px;">▶</button>
+      </span></p>
   </div>
   <div class="sb-sec">Tableau de bord</div>
   <nav class="sb-nav">
@@ -1042,10 +1047,31 @@ const MS=['Jan','Fév','Mar','Avr','Mai','Jun','Jul','Aoû','Sep','Oct','Nov','D
 // Crédits par mois
 const CRED=[22486,22486,22486,22486,26601,26601,26601,26601,26601,26601,26601,26601];
 const DEP_FIXES=[3435,3435,3435,3543,3543,3543,3535,3535,3535,3535,3535,3535];
-const ANNEE_APP = new Date().getFullYear();
+let ANNEE_APP = new Date().getFullYear();
 // Met à jour l'année affichée dans l'interface (titres statiques)
 document.querySelectorAll('.yr').forEach(e=>e.textContent=ANNEE_APP);
 const dref=document.getElementById('d-ref'); if(dref) dref.placeholder='FAC-'+ANNEE_APP+'-…';
+
+// ── Sélecteur d'année : chaque année a ses propres loyers et dépenses ──
+let _anneeChg = false;
+async function changerAnnee(delta){
+  if(_anneeChg) return;
+  const y = ANNEE_APP + delta;
+  const max = new Date().getFullYear() + 1;
+  if(y < 2024 || y > max){ toast('⚠️ Année hors limites ('+y+')'); return; }
+  _anneeChg = true;
+  ANNEE_APP = y;
+  document.querySelectorAll('.yr').forEach(e=>e.textContent=ANNEE_APP);
+  const dr=document.getElementById('d-ref'); if(dr) dr.placeholder='FAC-'+ANNEE_APP+'-…';
+  LD = JSON.parse(localStorage.getItem('immo3_l_'+ANNEE_APP)||'{}');
+  DD = JSON.parse(localStorage.getItem('immo3_d_'+ANNEE_APP)||'{}');
+  toast('📅 Chargement de l\'année '+y+'...');
+  try{
+    await chargerLoyers();
+    await chargerDepenses();
+  } finally { _anneeChg = false; }
+  toast('📅 Année '+y+' affichée');
+}
 
 // ── Occupation & prorata au jour près ──
 // b.din = date d'entrée du locataire, b.dout = date de sortie (fin de bail)
@@ -1189,9 +1215,14 @@ async function envoyerBiensVersSupabase(){
 }
 
 // Storage — toutes les données indexées par mois (0–11)
-let LD=JSON.parse(localStorage.getItem('immo3_l')||'{}');  // loyers: {mois:{bienId:{enc,date,mode,st,note}}}
+let LD=JSON.parse(localStorage.getItem('immo3_l_'+ANNEE_APP)||localStorage.getItem('immo3_l')||'{}');  // loyers: {mois:{bienId:{enc,date,mode,st,note}}} — pour l'année ANNEE_APP
   async function chargerLoyers(){
-  const { data, error } = await sb.from('loyers').select('*');
+  let { data, error } = await sb.from('loyers').select('*').eq('annee', ANNEE_APP);
+  if(error && (error.message||'').includes('annee')){
+    // Colonne annee pas encore créée dans Supabase → ancien mode (une seule année)
+    ({ data, error } = await sb.from('loyers').select('*'));
+    toast('⚠️ Ajoutez la colonne annee dans Supabase (table loyers) — voir instructions');
+  }
   if(error){ console.log('Erreur loyers:', error); return; }
   LD = {};
   if(data){
@@ -1205,9 +1236,13 @@ let LD=JSON.parse(localStorage.getItem('immo3_l')||'{}');  // loyers: {mois:{bie
   refreshCurrentPage();
 }
 chargerLoyers();
-let DD=JSON.parse(localStorage.getItem('immo3_d')||'{}');  // dépenses: {mois:[{...}]}
+let DD=JSON.parse(localStorage.getItem('immo3_d_'+ANNEE_APP)||localStorage.getItem('immo3_d')||'{}');  // dépenses: {mois:[{...}]} — pour l'année ANNEE_APP
   async function chargerDepenses(){
-  const { data, error } = await sb.from('depenses').select('*');
+  let { data, error } = await sb.from('depenses').select('*').eq('annee', ANNEE_APP);
+  if(error && (error.message||'').includes('annee')){
+    ({ data, error } = await sb.from('depenses').select('*'));
+    toast('⚠️ Ajoutez la colonne annee dans Supabase (table depenses) — voir instructions');
+  }
   if(error){ console.log('Erreur depenses:', error); return; }
   DD = {};
   if(data){
@@ -1663,18 +1698,26 @@ function saveLoyers(){
     LD[CUR][b.id]={enc,date,mode,st,note};
     // Histo
     const ei=H.findIndex(h=>h.tp==='l'&&h.bid===b.id&&h.m===CUR);
-    const entry={tp:'l',bid:b.id,nom:b.n,ent:b.e,loc:b.l,m:CUR,prev:b.loy,enc,date,mode,st,note};
+    const entry={tp:'l',bid:b.id,nom:b.n,ent:b.e,loc:b.l,m:CUR,annee:ANNEE_APP,prev:b.loy,enc,date,mode,st,note};
     if(ei>=0)H[ei]=entry;else H.push(entry);
   });
-  ls('immo3_l',LD);ls('immo3_h',H);
+  ls('immo3_l_'+ANNEE_APP,LD);ls('immo3_h',H);
   const lignesSupabase = BIENS.map(b=>({
-    mois: CUR, bien_id: b.id,
+    mois: CUR, annee: ANNEE_APP, bien_id: b.id,
     enc: LD[CUR][b.id].enc, date_paiement: LD[CUR][b.id].date,
     mode: LD[CUR][b.id].mode, statut: LD[CUR][b.id].st, note: LD[CUR][b.id].note
   }));
-  sb.from('loyers').delete().eq('mois', CUR).then(()=>{
+  sb.from('loyers').delete().eq('mois', CUR).eq('annee', ANNEE_APP).then(()=>{
     sb.from('loyers').insert(lignesSupabase).then(({error})=>{
-      if(error) console.log('Erreur save loyers:', error);
+      if(error && (error.message||'').includes('annee')){
+        // Colonne annee absente → ancien mode, une seule année
+        sb.from('loyers').delete().eq('mois', CUR).then(()=>{
+          sb.from('loyers').insert(lignesSupabase.map(l=>{const {annee,...r}=l; return r;})).then(({error:e2})=>{
+            if(e2) console.log('Erreur save loyers:', e2);
+          });
+        });
+        toast('⚠️ Ajoutez la colonne annee dans Supabase (table loyers)');
+      } else if(error) console.log('Erreur save loyers:', error);
     });
   });
   updateSidebar();buildMoisBtns();
@@ -1709,10 +1752,15 @@ function refreshDepStats(){
 }
 
 async function syncDepensesMois(m){
-  await sb.from('depenses').delete().eq('mois', m);
+  const { error: delErr } = await sb.from('depenses').delete().eq('mois', m).eq('annee', ANNEE_APP);
+  if(delErr && (delErr.message||'').includes('annee')) await sb.from('depenses').delete().eq('mois', m);
   if(DD[m] && DD[m].length){
-    const lignes = DD[m].map(d=>({mois:m, cat:d.cat, bien:d.bien, lib:d.lib, mont:d.mont,date_dep:d.date||'', perio:d.perio||'', ref:d.ref||'', note:d.note||''}));
-    const { error } = await sb.from('depenses').insert(lignes);
+    const lignes = DD[m].map(d=>({mois:m, annee:ANNEE_APP, cat:d.cat, bien:d.bien, lib:d.lib, mont:d.mont,date_dep:d.date||'', perio:d.perio||'', ref:d.ref||'', note:d.note||''}));
+    let { error } = await sb.from('depenses').insert(lignes);
+    if(error && (error.message||'').includes('annee')){
+      ({ error } = await sb.from('depenses').insert(lignes.map(l=>{const {annee,...r}=l; return r;})));
+      toast('⚠️ Ajoutez la colonne annee dans Supabase (table depenses)');
+    }
     if(error) console.log('Erreur sync depenses:', error);
   }
 }
@@ -1736,7 +1784,7 @@ function propagerRecurrentes(){
     });
   }
   if(changed.size){
-    ls('immo3_d',DD);
+    ls('immo3_d_'+ANNEE_APP,DD);
     changed.forEach(t=>syncDepensesMois(t));
   }
   return changed.size;
@@ -1755,9 +1803,9 @@ function propagerRecurrentes(){
   };
   if(!DD[CUR])DD[CUR]=[];
   DD[CUR].push(dep);
-  ls('immo3_d',DD);
+  ls('immo3_d_'+ANNEE_APP,DD);
     syncDepenses();
-  H.push({tp:'d',m:CUR,...dep});ls('immo3_h',H);
+  H.push({tp:'d',m:CUR,annee:ANNEE_APP,...dep});ls('immo3_h',H);
   resetDep();buildDepPage();updateSidebar();
   if(document.getElementById('pg-annuel').classList.contains('on'))buildAnnuelPage();
   if(dep.perio==='Mensuel'||dep.perio==='Trimestriel'){
@@ -1814,7 +1862,7 @@ function delDep(i){
       (DD[t]||[]).forEach(x=>{ if(match(x)){ x.perio='Ponctuel'; changed.add(t); } });
     }
   }
-  ls('immo3_d',DD);
+  ls('immo3_d_'+ANNEE_APP,DD);
   changed.forEach(t=>syncDepensesMois(t));
   buildDepPage();updateSidebar();
   toast(toutSupprimer?`🗑 "${target.lib}" supprimée + récurrence arrêtée`:'🗑 Dépense supprimée');
@@ -1835,11 +1883,11 @@ function saveTF(){
     if(!DD[CUR])DD[CUR]=[];
     if(!DD[CUR].find(d=>d.lib===lib&&d.cat==='tf')){
       DD[CUR].push({cat:'tf',bien:'Global',lib,mont,date,perio:'Annuel',ref:'',note:''});
-      H.push({tp:'d',m:CUR,cat:'tf',bien:'Global',lib,mont,date,perio:'Annuel',ref:'',note:''});
+      H.push({tp:'d',m:CUR,annee:ANNEE_APP,cat:'tf',bien:'Global',lib,mont,date,perio:'Annuel',ref:'',note:''});
       added++;
     }
   });
-  ls('immo3_d',DD);ls('immo3_h',H);
+  ls('immo3_d_'+ANNEE_APP,DD);ls('immo3_h',H);
   syncDepenses();
   buildDepPage();updateSidebar();
   toast(`✅ ${added} taxe(s) foncière(s) enregistrée(s) en dépense`);
@@ -2150,7 +2198,7 @@ function renderHisto(){
   if(!rows.length){tb.innerHTML='<tr><td colspan="9" style="text-align:center;padding:20px;color:var(--mu)">Aucune opération</td></tr>';return;}
   tb.innerHTML=rows.map(h=>h.tp==='l'?`<tr>
     <td>${h.date||'—'}</td>
-    <td style="font-family:'JetBrains Mono',monospace;font-size:11px">${MN[h.m]}</td>
+    <td style="font-family:'JetBrains Mono',monospace;font-size:11px">${MN[h.m]}${h.annee?' '+h.annee:''}</td>
     <td><span class="bd bb">🏠 Loyer</span></td>
     <td><b>${h.nom}</b><br><small style="color:var(--mu);font-size:10px">${h.ent}</small></td>
     <td>${h.loc||'—'}</td>
@@ -2160,7 +2208,7 @@ function renderHisto(){
     <td>${ST[h.st||'att']}</td>
   </tr>`:`<tr>
     <td>${h.date||'—'}</td>
-    <td style="font-family:'JetBrains Mono',monospace;font-size:11px">${MN[h.m]}</td>
+    <td style="font-family:'JetBrains Mono',monospace;font-size:11px">${MN[h.m]}${h.annee?' '+h.annee:''}</td>
     <td><span class="bd br">💸 ${h.cat}</span></td>
     <td>${h.bien}</td><td>${h.lib}</td>
     <td>—</td><td class="neg">${fmt(h.mont)}</td><td>—</td><td>—</td>
@@ -3141,6 +3189,7 @@ let QSENT = JSON.parse(localStorage.getItem('immo_q_sent')||'{}'); // {"annee-mo
 function autoQuittanceActive(){ return localStorage.getItem('immo_auto_q')!=='off'; }
 let _autoQEnCours = false;
 async function autoEnvoyerQuittances(){
+  if(ANNEE_APP !== new Date().getFullYear()) return; // pas d'envoi automatique sur une autre année
   if(!autoQuittanceActive()) return;
   if(_autoQEnCours){ toast('⏳ Envoi de quittances déjà en cours, patientez...'); return; }
   const aEnvoyer = BIENS.filter(b=>{
@@ -3733,7 +3782,7 @@ async function uploadDocument(){
       const mois = parseInt(v('doc-mois')); const moisOk = isNaN(mois)?CUR:mois;
       if(!DD[moisOk]) DD[moisOk]=[];
       DD[moisOk].push({cat:CAT_MAP[cat]||'divers', bien:concerne, lib:`${LIB_MAP[cat]||'Document'} ${concerne} ${annee}`, mont:mont, date:'', perio:'Annuel', ref:'', note:'📎 depuis Documents'+(prec?' · '+prec:'')});
-      ls('immo3_d',DD);
+      ls('immo3_d_'+ANNEE_APP,DD);
       syncDepensesMois(moisOk);
       updateSidebar();
       if(document.getElementById('pg-depenses')?.classList.contains('on')) buildDepPage();
