@@ -174,7 +174,7 @@ module.exports = async (req, res) => {
     const emails = {};
     emailsRows.forEach(r => { emails[r.bien_id] = r.email; });
     const LOYMAP = {};
-    loyersRows.forEach(r => { if(!LOYMAP[r.mois]) LOYMAP[r.mois] = {}; LOYMAP[r.mois][r.bien_id] = r; });
+    loyersRows.forEach(r => { if(r.annee != null && Number(r.annee) !== y) return; if(!LOYMAP[r.mois]) LOYMAP[r.mois] = {}; LOYMAP[r.mois][r.bien_id] = r; });
 
     // ── Mode test : un seul avis d'exemple, sans verrou ──
     if(req.query && req.query.test){
