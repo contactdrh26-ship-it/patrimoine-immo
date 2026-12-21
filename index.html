@@ -1024,6 +1024,7 @@ Cordialement,
       <div class="fg"><label>🏁 Date de sortie (fin de bail)</label><input id="nb-dout" type="date"></div>
       <div class="fg"><label>🏛️ TF à refacturer (€) — locaux commerciaux</label><input id="nb-tfr" type="number" placeholder="0"></div>
       <div class="fg"><label>📈 Date de dernière révision du loyer</label><input id="nb-revd" type="date"><div style="font-size:10px;color:var(--mu);margin-top:3px;">Vide = date d'entrée du locataire</div></div>
+      <div class="fg"><label>📐 Trimestre de l'indice de base (indiqué au bail)</label><select id="nb-revt" style="border:1px solid var(--brd);border-radius:7px;padding:8px 10px;font-size:13px;background:#fff;outline:none;width:100%;"><option value="">Auto (trimestre de la date ci-dessus)</option><option value="1">T1</option><option value="2">T2</option><option value="3">T3</option><option value="4">T4</option></select></div>
       <div class="fg"><label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input id="nb-revoff" type="checkbox" style="width:15px;height:15px;"> Loyer NON révisable (pas de clause au bail)</label></div>
       <div class="fg"><label>Crédit mensuel (€)</label><input id="nb-crd" type="number" placeholder="0"></div>
       <div class="fg"><label>Charges mensuelles (€)</label><input id="nb-chg" type="number" placeholder="0"></div>
@@ -1195,7 +1196,7 @@ chargerBiens();
 async function saveBiens(){
   refreshPrev();
   let { error } = await sb.from('biens').upsert(
-    BIENS.map(b=>({id:b.id, n:b.n, a:b.a, e:b.e, t:b.t||'', l:b.l, loy:b.loy, crd:b.crd, chg:b.chg, din:b.din||null, dout:b.dout||null, tf_refac:b.tf_refac||null, tf_doc:b.tf_doc||null, note_loc:b.note_loc||null, rev_date:b.rev_date||null, rev_off:b.rev_off||false}))
+    BIENS.map(b=>({id:b.id, n:b.n, a:b.a, e:b.e, t:b.t||'', l:b.l, loy:b.loy, crd:b.crd, chg:b.chg, din:b.din||null, dout:b.dout||null, tf_refac:b.tf_refac||null, tf_doc:b.tf_doc||null, note_loc:b.note_loc||null, rev_date:b.rev_date||null, rev_off:b.rev_off||false, rev_trim:b.rev_trim||null}))
   );
   if(error && (error.message||'').includes('column')){
     // Colonnes din/dout pas encore créées dans Supabase → sauvegarde sans les dates
@@ -2253,7 +2254,7 @@ function buildBiensTable(){
 
   function openAddBien(){
   _editBienId = null;
-  ['nb-n','nb-a','nb-l','nb-loy','nb-crd','nb-chg','nb-din','nb-dout','nb-tfr','nb-revd'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  ['nb-n','nb-a','nb-l','nb-loy','nb-crd','nb-chg','nb-din','nb-dout','nb-tfr','nb-revd','nb-revt'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
   const rvo=document.getElementById('nb-revoff'); if(rvo) rvo.checked=false;
   const titre = document.querySelector('#mo-bien .mo-title');
   if(titre) titre.childNodes[0].textContent = '🏠 Ajouter un Bien ';
@@ -2276,6 +2277,7 @@ function openEditBien(id){
   document.getElementById('nb-tfr').value = b.tf_refac||'';
   const _rvd=document.getElementById('nb-revd'); if(_rvd) _rvd.value = b.rev_date||'';
   const _rvo=document.getElementById('nb-revoff'); if(_rvo) _rvo.checked = !!b.rev_off;
+  const _rvt=document.getElementById('nb-revt'); if(_rvt) _rvt.value = b.rev_trim||'';
   // Changer le titre et le bouton du modal en mode "modification"
   const titre = document.querySelector('#mo-bien .mo-title');
   if(titre) titre.childNodes[0].textContent = '✏️ Modifier le bien ';
@@ -2301,6 +2303,7 @@ function addBien(){
       b.tf_refac = pf('nb-tfr')||null;
       b.rev_date = v('nb-revd')||null;
       b.rev_off = document.getElementById('nb-revoff')?.checked || false;
+      b.rev_trim = parseInt(v('nb-revt'))||null;
       // TF nouvellement saisie ou modifiée → proposer l'envoi immédiat de l'avis de refacturation
       if(b.tf_refac>0 && b.tf_refac!==_oldTF){ setTimeout(()=>sendAvisTFNow(b.id), 400); }
     }
@@ -2313,7 +2316,7 @@ function addBien(){
     return;
   }
   // Mode ajout (comportement d'origine)
-  BIENS.push({id:BIENS.length+1,n:v('nb-n')||'Nouveau',a:v('nb-a'),e:v('nb-e'),t:v('nb-t'),l:v('nb-l'),loy:pf('nb-loy'),crd:pf('nb-crd'),chg:pf('nb-chg'),din:v('nb-din')||null,dout:v('nb-dout')||null,tf_refac:pf('nb-tfr')||null,rev_date:v('nb-revd')||null,rev_off:document.getElementById('nb-revoff')?.checked||false});
+  BIENS.push({id:BIENS.length+1,n:v('nb-n')||'Nouveau',a:v('nb-a'),e:v('nb-e'),t:v('nb-t'),l:v('nb-l'),loy:pf('nb-loy'),crd:pf('nb-crd'),chg:pf('nb-chg'),din:v('nb-din')||null,dout:v('nb-dout')||null,tf_refac:pf('nb-tfr')||null,rev_date:v('nb-revd')||null,rev_off:document.getElementById('nb-revoff')?.checked||false,rev_trim:parseInt(v('nb-revt'))||null});
   saveBiens();
   populateBienSelect();closeModal('mo-bien');buildBiensTable();toast('✅ Bien ajouté');
 }
@@ -3117,9 +3120,14 @@ function revisionInfo(b){
   const type = /commercial/i.test(b.t||'') ? 'ILC' : 'IRL';
   const bd = new Date(baseDate);
   if(isNaN(bd)) return null;
-  const by = bd.getFullYear(), bt = Math.floor(bd.getMonth()/3)+1;
-  const iBase = INDICES[type+'-'+by+'-T'+bt];
-  if(!iBase) return null;                          // indice de base pas dans la table
+  let by = bd.getFullYear(), bt = Math.floor(bd.getMonth()/3)+1;
+  // Si le bail indique un trimestre de référence précis, il prime sur le trimestre de la date
+  if(b.rev_trim>=1 && b.rev_trim<=4){
+    if(Math.floor(bd.getMonth()/3)+1 < b.rev_trim) by -= 1;  // ex. bail signé en février avec indice T3 → T3 de l'année précédente
+    bt = b.rev_trim;
+  }
+  const iBase = INDICES[type+'-'+by+'-T'+bt] || null;
+  if(!iBase && type !== 'IRL') return null;        // indice de base pas dans la table (ILC)
   // Dernier indice publié pour le même trimestre
   let ny=null, iNew=null;
   for(let yy=new Date().getFullYear(); yy>by; yy--){
@@ -3127,6 +3135,14 @@ function revisionInfo(b){
     if(v){ ny=yy; iNew=v; break; }
   }
   if(!iNew) return null;
+  // HABITATION (IRL) : pas de rattrapage rétroactif (loi ALUR) — les révisions non demandées
+  // dans l'année sont perdues. On applique UNE seule année de variation d'indice.
+  let byEff = by, iBaseEff = iBase;
+  if(type === 'IRL'){
+    byEff = ny - 1;
+    iBaseEff = INDICES[type+'-'+(ny-1)+'-T'+bt];
+    if(!iBaseEff) return null;
+  }
   // Révision due seulement une fois la date anniversaire passée
   const ann = new Date(bd); ann.setFullYear(by + (ny-by));
   if(new Date() < ann) return null;
@@ -3134,10 +3150,10 @@ function revisionInfo(b){
   // La révision porte sur le loyer HORS charges ; les charges restent inchangées
   const chg = b.chg||0;
   const hc = Math.max(0, b.loy - chg);
-  const newHC = hc * iNew / iBase;
+  const newHC = hc * iNew / iBaseEff;
   const newLoy = Math.round(newHC + chg);
   if(newLoy <= b.loy) return null;                 // on ne propose jamais de baisse
-  return {type, bt, by, ny, iBase, iNew, hc, newHC, chg, newLoy, delta:newLoy-b.loy, ann, baseDate};
+  return {type, bt, by:byEff, ny, iBase:iBaseEff, iNew, hc, newHC, chg, newLoy, delta:newLoy-b.loy, ann, baseDate};
 }
 
 function revBandHTML(b){
